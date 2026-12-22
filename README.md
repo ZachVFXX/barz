@@ -60,7 +60,13 @@ pub fn read(self: *Self, io: std.Io) !Data                 // does the actual re
 ```
 
 ```zig
-const units = @import("units.zig");
+pub const icon = @import("icon");
+icon.md_battery_10 // every name from nerdfonts https://www.nerdfonts.com/cheat-sheet
+```
+
+
+```zig
+pub const units = @import("units.zig");
 units.from(16_000_000, .kib).to(.gib);
 
 // Exemple in main.zig
