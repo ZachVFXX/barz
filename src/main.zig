@@ -86,11 +86,49 @@ pub fn main(init: std.process.Init) !void {
     var output_buffer: [512]u8 = undefined;
     var event_buffer: [512]u8 = undefined;
     var bar = Bar.init(io, &output_buffer, &event_buffer);
-    var i: usize = 0;
+
     while (true) {
-        i += 1;
         bar.begin();
         defer bar.end();
+
+        if (bar.get(&cpu)) |c| {
+            bar.item(.{ .id = "cpu", .urgent = if (c.percent < 90) false else true }, "CPU {d:1.0}%", .{c.percent});
+        }
+
+        if (bar.get(&ram)) |r| {
+            const result = r.used.humanize(.iec);
+            bar.item(.{ .id = "ram", .urgent = if (r.percent < 90) false else true }, "RAM {d:.1} {s}", .{ result.value, result.unit.name() });
+        }
+
+        if (bar.get(&audio)) |d| {
+            if (d.speaker.present) {
+                bar.item(.{ .id = "speaker" }, "{s} {d}% {s}", .{
+                    if (d.speaker.muted) icon.md_volume_off else icon.md_volume_high,
+                    d.speaker.percent,
+                    if (d.speaker.in_use) icon.cod_circle_filled else icon.cod_circle,
+                });
+            }
+            if (d.micro.present) {
+                bar.item(.{ .id = "micro" }, "{s} {d}% {s}", .{
+                    if (d.micro.muted) icon.md_microphone_off else icon.md_microphone,
+                    d.micro.percent,
+                    if (d.micro.in_use) icon.cod_circle_filled else icon.cod_circle,
+                });
+            }
+        }
+
+        if (bar.get(&brightness)) |b| bar.item(.{ .id = "brightness", .min_width = .{ .text = " 100%" }, .@"align" = .left }, "{s} {d}%", .{ icon.md_brightness_7, b.percent });
+
+        if (bar.get(&battery)) |b| {
+            const idx = @min(b.percent / 10, battery_icons.len - 1);
+            const battery_icon = if (b.status == .charging) battery_charging_icons[idx] else battery_icons[idx];
+            bar.item(.{ .id = "battery", .urgent = if (b.status == .discharging and b.percent <= 20) true else false }, "{s} {d}%", .{ battery_icon, b.percent });
+        }
+
+        if (bar.get(&clock)) |t| {
+            bar.item(.{ .id = "clock" }, "{s} {d:0>2}:{d:0>2}:{d:0>2}", .{ clock_icons[t.hour % 12], t.hour, t.minute, t.second });
+            bar.item(.{ .id = "date" }, "{s} {d}-{d:0>2}-{d:0>2}", .{ icon.fa_calendar_day, t.year, t.month, t.day });
+        }
 
         while (bar.event("speaker")) |b| {
             switch (b) {
@@ -122,43 +160,6 @@ pub fn main(init: std.process.Init) !void {
                 },
                 else => continue,
             }
-        }
-
-        if (bar.get(&cpu)) |c| bar.item(.{ .id = "cpu", .text_color = if (c.percent < 90) null else "#ff4114", .min_width = .{ .text = "CPU 00%" }, .@"align" = .left }, "CPU {d: >2.0}%", .{c.percent});
-
-        if (bar.get(&ram)) |r| {
-            const result = r.used.humanize(.iec);
-            bar.item(.{ .id = "ram", .text_color = if (r.percent < 90) null else "#ff4114" }, "RAM {d:.1} {s}", .{ result.value, result.unit.name() });
-        }
-
-        if (bar.get(&audio)) |d| {
-            if (d.speaker.present) {
-                bar.item(.{ .id = "speaker" }, "{s} {d: >3.0}% {s}", .{
-                    if (d.speaker.muted) icon.md_volume_off else icon.md_volume_high,
-                    d.speaker.percent,
-                    if (d.speaker.in_use) icon.cod_circle_filled else icon.cod_circle,
-                });
-            }
-            if (d.micro.present) {
-                bar.item(.{ .id = "micro" }, "{s} {d: >3.0}% {s}", .{
-                    if (d.micro.muted) icon.md_microphone_off else icon.md_microphone,
-                    d.micro.percent,
-                    if (d.micro.in_use) icon.cod_circle_filled else icon.cod_circle,
-                });
-            }
-        }
-
-        if (bar.get(&brightness)) |b| bar.item(.{ .id = "brightness", .min_width = .{ .text = "100%  " }, .@"align" = .left }, "{s} {d: >3.0}%", .{ icon.md_brightness_7, b.percent });
-
-        if (bar.get(&battery)) |b| {
-            const idx = @min(b.percent / 10, battery_icons.len - 1);
-            const battery_icon = if (b.status == .charging) battery_charging_icons[idx] else battery_icons[idx];
-            bar.item(.{ .id = "battery" }, "{d: >3.0}% {s}", .{ b.percent, battery_icon });
-        }
-
-        if (bar.get(&clock)) |t| {
-            bar.item(.{ .id = "clock" }, "{s} {d:0>2}:{d:0>2}:{d:0>2}", .{ clock_icons[t.hour % 12], t.hour, t.minute, t.second });
-            bar.item(.{ .id = "date" }, "{s} {d}-{d:0>2}-{d:0>2}", .{ icon.fa_calendar_day, t.year, t.month, t.day });
         }
     }
 }
