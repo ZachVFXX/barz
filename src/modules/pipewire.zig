@@ -588,7 +588,10 @@ pub fn init(_: std.Io, gpa: std.mem.Allocator, interval: std.Io.Duration) !Self 
 
     st.tloop = pw.pw_thread_loop_new("barz", null) orelse return error.PipeWire;
     errdefer pw.pw_thread_loop_destroy(st.tloop);
-    st.context = pw.pw_context_new(pw.pw_thread_loop_get_loop(st.tloop), null, 0) orelse return error.PipeWire;
+
+    const props = pw.pw_properties_new("context.num-data-loops", "0", @as(?[*:0]const u8, null));
+    st.context = pw.pw_context_new(pw.pw_thread_loop_get_loop(st.tloop), props, 0) orelse return error.PipeWire;
+
     errdefer pw.pw_context_destroy(st.context);
     st.core = pw.pw_context_connect(st.context, null, 0) orelse return error.NoPipeWireDaemon;
     errdefer {
