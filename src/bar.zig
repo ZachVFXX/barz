@@ -39,7 +39,9 @@ pub const Style = struct {
 
 const SchedulingState = struct {
     key: usize,
+    fd: linux.fd_t = -1,
     valid: bool = false,
+    ready: bool = false,
     next_due: i96 = 0,
     data: [data_cap]u8 align(16) = undefined,
 };
@@ -50,6 +52,7 @@ output_buffer: []u8,
 len: usize = 0,
 blocks: usize = 0,
 started: bool = false,
+running: bool = true,
 
 scheduling_states: [max_scheduling_state]SchedulingState = undefined,
 n_scheduling_states: usize = 0,
@@ -68,7 +71,9 @@ pub fn init(io: Io, output_buffer: []u8, event_buffer: []u8) Bar {
     return .{ .io = io, .output_buffer = output_buffer, .events = .init(event_buffer) };
 }
 
-pub fn begin(self: *Bar) void {
+pub fn poll(self: *Bar) !bool {
+    if (!self.running) return false;
+    if (self.started) try self.wait();
     if (!self.started) {
         self.started = true;
         self.write("{\"version\":1,\"click_events\":true}\n[\n");
@@ -78,14 +83,32 @@ pub fn begin(self: *Bar) void {
     self.blocks = 0;
     self.now = nowNs(self.io);
     self.wake = std.math.maxInt(i96);
+    return true;
+}
+
+/// Call from the main loop to exit after the current frame.
+pub fn stop(self: *Bar) void {
+    self.running = false;
 }
 
 pub fn get(self: *Bar, module: anytype) ?@TypeOf(module.*).Data {
-    const M = @TypeOf(module.*);
+    return self.getAs(@TypeOf(module.*), module);
+}
+
+/// Explicit type argument for editors that struggle to infer get()'s result.
+pub fn getAs(self: *Bar, comptime M: type, module: *M) ?M.Data {
     const D = ?M.Data;
     comptime std.debug.assert(@sizeOf(D) <= data_cap and @alignOf(D) <= 16);
 
     const state = self.schedulingStateFor(@intFromPtr(module));
+    if (@hasField(M, "events")) {
+        if (state.ready) {
+            state.ready = false;
+            if (module.events.changed()) state.next_due = 0;
+        }
+        // A failed Netlink reader may have disabled its descriptor
+        state.fd = module.events.fd;
+    }
     const cached: *D = @ptrCast(&state.data);
 
     if (!state.valid or state.next_due <= self.now) {
@@ -96,9 +119,13 @@ pub fn get(self: *Bar, module: anytype) ?@TypeOf(module.*).Data {
             self.dirty = true;
         }
 
-        const step = module.interval.nanoseconds;
-        state.next_due = if (state.valid) state.next_due + step else self.now + step;
-        if (state.next_due <= self.now) state.next_due = self.now + step;
+        if (@hasField(M, "interval")) {
+            const step = module.interval.nanoseconds;
+            state.next_due = if (state.valid and state.next_due != 0) state.next_due + step else self.now + step;
+            if (state.next_due <= self.now) state.next_due = self.now + step;
+        } else {
+            state.next_due = std.math.maxInt(i96);
+        }
         state.valid = true;
     }
 
@@ -150,41 +177,65 @@ pub fn end(self: *Bar) void {
     }
 
     self.events.reset();
-
-    const wait = @max(0, @min(self.wake - nowNs(self.io), 3600 * std.time.ns_per_s));
-
-    if (self.stdin_open) {
-        if (waitStdin(wait)) {
-            self.readEvents();
-            if (!self.events.isEmpty()) self.dirty = true;
-        }
-    } else if (wait > 0) {
-        self.io.sleep(.{ .nanoseconds = wait }, .awake) catch {};
-    }
 }
 
 fn write(self: *Bar, bytes: []const u8) void {
     Io.File.stdout().writeStreamingAll(self.io, bytes) catch {};
 }
 
-fn waitStdin(timeout_ns: i96) bool {
-    var fds = [1]linux.pollfd{.{ .fd = 0, .events = linux.POLL.IN, .revents = 0 }};
-    var ts: linux.timespec = .{
-        .sec = @intCast(@divTrunc(timeout_ns, std.time.ns_per_s)),
-        .nsec = @intCast(@mod(timeout_ns, std.time.ns_per_s)),
-    };
-    const rc: isize = @bitCast(linux.ppoll(&fds, 1, &ts, null));
-    return rc > 0 and (fds[0].revents & (linux.POLL.IN | linux.POLL.HUP)) != 0;
+fn wait(self: *Bar) !void {
+    const n = self.n_scheduling_states + 1;
+    var fds: [max_scheduling_state + 1]linux.pollfd = undefined;
+    fds[0] = .{ .fd = if (self.stdin_open) 0 else -1, .events = linux.POLL.IN };
+    for (self.scheduling_states[0 .. n - 1], 1..) |*s, i| {
+        fds[i] = .{ .fd = s.fd, .events = linux.POLL.IN };
+        s.fd = -1;
+    }
+
+    while (true) {
+        const ns = std.math.clamp(self.wake - nowNs(self.io), 0, 3600 * std.time.ns_per_s);
+        var ts: linux.timespec = .{
+            .sec = @intCast(@divTrunc(ns, std.time.ns_per_s)),
+            .nsec = @intCast(@mod(ns, std.time.ns_per_s)),
+        };
+        switch (linux.errno(linux.ppoll(&fds, n, &ts, null))) {
+            .SUCCESS => break,
+            .INTR => continue,
+            else => return error.PollFailed,
+        }
+    }
+
+    const P = linux.POLL;
+    const input = fds[0].revents;
+    if (input & (P.ERR | P.NVAL) != 0) self.stdin_open = false;
+    if (input & (P.IN | P.HUP) != 0) {
+        self.readEvents();
+        if (!self.events.isEmpty()) self.dirty = true;
+    }
+
+    for (fds[1..n], 0..) |p, i| {
+        if (p.revents & (P.HUP | P.NVAL) != 0)
+            return error.ModuleFdFailed;
+        if (p.revents & (P.IN | P.ERR) != 0)
+            self.scheduling_states[i].ready = true;
+    }
 }
 
 fn readEvents(self: *Bar) void {
     const free = self.in_buf[self.in_len..];
-    const rc: isize = @bitCast(linux.read(0, free.ptr, free.len));
+    const rc = linux.read(0, free.ptr, free.len);
     if (rc == 0) {
         self.stdin_open = false;
         return;
     }
-    if (rc < 0) return;
+    switch (linux.errno(rc)) {
+        .SUCCESS => {},
+        .INTR, .AGAIN => return,
+        else => {
+            self.stdin_open = false;
+            return;
+        },
+    }
     self.in_len += @intCast(rc);
 
     var start: usize = 0;
@@ -212,6 +263,7 @@ fn schedulingStateFor(self: *Bar, key: usize) *SchedulingState {
 
 pub fn refresh(self: *Bar, module: anytype) void {
     self.schedulingStateFor(@intFromPtr(module)).next_due = 0;
+    self.wake = 0;
 }
 
 fn nowNs(io: Io) i96 {

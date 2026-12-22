@@ -1,3 +1,4 @@
+const Signal = @import("../helper/signal.zig");
 const std = @import("std");
 const builtin = @import("builtin");
 const pw = @import("pipewire").c;
@@ -37,6 +38,7 @@ const Name = struct {
 const no_device = std.math.maxInt(u32);
 
 const Node = struct {
+    signal: ?*const Signal = null,
     active: bool = false,
     id: u32 = 0,
     kind: Kind = .sink,
@@ -54,6 +56,7 @@ const Node = struct {
 };
 
 const Device = struct {
+    signal: ?*const Signal = null,
     active: bool = false,
     id: u32 = 0,
     proxy: ?*pw.pw_proxy = null,
@@ -67,6 +70,7 @@ const Device = struct {
 };
 
 const State = struct {
+    signal: Signal,
     tloop: *pw.pw_thread_loop = undefined,
     context: *pw.pw_context = undefined,
     core: *pw.pw_core = undefined,
@@ -187,6 +191,7 @@ fn registryGlobal(
 ) callconv(.c) void {
     if (props_c == null or typ == null) return;
     const st: *State = @ptrCast(@alignCast(data.?));
+    defer st.signal.notify();
     const props: *const pw.spa_dict = props_c;
     const t = std.mem.span(typ);
 
@@ -224,6 +229,7 @@ fn registryGlobal(
 
 fn registryGlobalRemove(data: ?*anyopaque, id: u32) callconv(.c) void {
     const st: *State = @ptrCast(@alignCast(data.?));
+    defer st.signal.notify();
     for (&st.nodes) |*n| {
         if (n.active and n.id == id) {
             if (n.proxy) |p| pw.pw_proxy_destroy(p);
@@ -246,7 +252,7 @@ fn addNode(st: *State, id: u32, kind: Kind, props: *const pw.spa_dict) void {
         return; // table full
     };
     const raw = registryBind(st, id, "PipeWire:Interface:Node", 3) orelse return;
-    slot.* = .{ .active = true, .id = id, .kind = kind, .proxy = @ptrCast(@alignCast(raw)) };
+    slot.* = .{ .signal = &st.signal, .active = true, .id = id, .kind = kind, .proxy = @ptrCast(@alignCast(raw)) };
     slot.name.set(dictGet(props, "node.name") orelse "");
     if (dictGet(props, "device.id")) |s| slot.device_id = std.fmt.parseInt(u32, s, 10) catch no_device;
 
@@ -264,7 +270,7 @@ fn addDev(st: *State, id: u32) void {
         return;
     };
     const raw = registryBind(st, id, "PipeWire:Interface:Device", 3) orelse return;
-    slot.* = .{ .active = true, .id = id, .proxy = @ptrCast(@alignCast(raw)) };
+    slot.* = .{ .signal = &st.signal, .active = true, .id = id, .proxy = @ptrCast(@alignCast(raw)) };
 
     const v = vt(pw.pw_device_methods, raw);
     _ = v.m.add_listener.?(v.d, &slot.hook, &device_events, slot);
@@ -289,6 +295,7 @@ fn metaProperty(
 ) callconv(.c) c_int {
     if (key == null) return 0;
     const st: *State = @ptrCast(@alignCast(data.?));
+    defer st.signal.notify();
     const k = std.mem.span(key);
     const target: *Name = if (std.mem.eql(u8, k, "default.audio.sink"))
         &st.default_sink
@@ -307,6 +314,9 @@ fn metaProperty(
 fn nodeInfo(data: ?*anyopaque, info: [*c]const pw.pw_node_info) callconv(.c) void {
     if (info == null) return;
     const node: *Node = @ptrCast(@alignCast(data.?));
+    defer {
+        if (node.signal) |signal| signal.notify();
+    }
     // the server only fills in what changed so always check the mask
     const mask = info.*.change_mask;
 
@@ -324,6 +334,9 @@ fn nodeInfo(data: ?*anyopaque, info: [*c]const pw.pw_node_info) callconv(.c) voi
 fn devInfo(data: ?*anyopaque, info: [*c]const pw.pw_device_info) callconv(.c) void {
     if (info == null) return;
     const dev: *Device = @ptrCast(@alignCast(data.?));
+    defer {
+        if (dev.signal) |signal| signal.notify();
+    }
     // PW_DEVICE_CHANGE_MASK_PARAMS
     if ((info.*.change_mask & (1 << 1)) != 0) {
         if (dev.proxy) |p| reenum(pw.pw_device_methods, p, info.*.params, info.*.n_params, pw.SPA_PARAM_Route);
@@ -386,6 +399,9 @@ fn nodeParam(
 ) callconv(.c) void {
     if (id != pw.SPA_PARAM_Props or param == null) return;
     const node: *Node = @ptrCast(@alignCast(data.?));
+    defer {
+        if (node.signal) |signal| signal.notify();
+    }
     const base: [*]const u8 = @ptrCast(param);
     if (rd32(base, 4) != pw.SPA_TYPE_Object) return;
 
@@ -408,6 +424,9 @@ fn devParam(
 ) callconv(.c) void {
     if (id != pw.SPA_PARAM_Route or param == null) return;
     const dev: *Device = @ptrCast(@alignCast(data.?));
+    defer {
+        if (dev.signal) |signal| signal.notify();
+    }
     const base: [*]const u8 = @ptrCast(param);
     if (rd32(base, 4) != pw.SPA_TYPE_Object) return;
 
@@ -577,14 +596,16 @@ fn stepLinear(cur_linear: f32, delta: i32) f32 {
 
 gpa: std.mem.Allocator,
 st: *State,
-interval: std.Io.Duration,
+events: *Signal,
 
-pub fn init(_: std.Io, gpa: std.mem.Allocator, interval: std.Io.Duration) !Self {
+pub fn init(_: std.Io, gpa: std.mem.Allocator) !Self {
     pw.pw_init(null, null);
+    errdefer pw.pw_deinit();
 
     const st = try gpa.create(State);
     errdefer gpa.destroy(st);
-    st.* = .{};
+    st.* = .{ .signal = try Signal.init() };
+    errdefer st.signal.deinit();
 
     st.tloop = pw.pw_thread_loop_new("barz", null) orelse return error.PipeWire;
     errdefer pw.pw_thread_loop_destroy(st.tloop);
@@ -603,7 +624,7 @@ pub fn init(_: std.Io, gpa: std.mem.Allocator, interval: std.Io.Duration) !Self 
     _ = v.m.add_listener.?(v.d, &st.reg_hook, &registry_events, st);
 
     if (pw.pw_thread_loop_start(st.tloop) < 0) return error.PipeWire;
-    return .{ .gpa = gpa, .st = st, .interval = interval };
+    return .{ .gpa = gpa, .st = st, .events = &st.signal };
 }
 
 pub fn deinit(self: *Self, _: std.Io) void {
@@ -612,6 +633,7 @@ pub fn deinit(self: *Self, _: std.Io) void {
     pw.pw_context_destroy(self.st.context);
     pw.pw_thread_loop_destroy(self.st.tloop);
     pw.pw_deinit();
+    self.st.signal.deinit();
     self.gpa.destroy(self.st);
 }
 
@@ -629,6 +651,7 @@ pub fn toggleMute(self: *Self, target: Target) void {
     pw.pw_thread_loop_lock(self.st.tloop);
     defer pw.pw_thread_loop_unlock(self.st.tloop);
 
+    defer self.st.signal.notify();
     const kind: Kind = if (target == .speaker) .sink else .source;
     const node = self.st.pick(kind) orelse return;
     const i: usize = if (kind == .source) 0 else 1;
@@ -655,6 +678,7 @@ pub fn adjustVolume(self: *Self, target: Target, delta: i32) void {
     pw.pw_thread_loop_lock(self.st.tloop);
     defer pw.pw_thread_loop_unlock(self.st.tloop);
 
+    defer self.st.signal.notify();
     const kind: Kind = if (target == .speaker) .sink else .source;
     const node = self.st.pick(kind) orelse return;
     const i: usize = if (kind == .source) 0 else 1;

@@ -1,3 +1,4 @@
+const Uevents = @import("../helper/uevent.zig").Uevents;
 const std = @import("std");
 const utils = @import("../utils.zig");
 const Self = @This();
@@ -5,6 +6,7 @@ const Self = @This();
 pub const Data = struct { percent: u8 };
 
 gpa: std.mem.Allocator,
+events: Uevents(.backlight),
 interval: std.Io.Duration,
 file: std.Io.File,
 max: u32,
@@ -27,6 +29,7 @@ pub fn init(io: std.Io, gpa: std.mem.Allocator, name: []const u8, interval: std.
 
     return .{
         .gpa = gpa,
+        .events = .init(),
         .interval = interval,
         .file = file,
         .max = max,
@@ -35,6 +38,7 @@ pub fn init(io: std.Io, gpa: std.mem.Allocator, name: []const u8, interval: std.
 }
 
 pub fn deinit(self: *Self, io: std.Io) void {
+    self.events.deinit();
     self.file.close(io);
     self.gpa.free(self.path);
 }

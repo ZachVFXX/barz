@@ -68,27 +68,26 @@ pub fn main(init: std.process.Init) !void {
     var cpu = try Cpu.init(io, gpa, .fromSeconds(1));
     defer cpu.deinit(io);
 
-    var ram = try Ram.init(io, gpa, .fromSeconds(2));
+    var ram = try Ram.init(io, gpa, .fromSeconds(1));
     defer ram.deinit(io);
 
     var battery = try Battery.init(io, gpa, .fromSeconds(30));
     defer battery.deinit(io);
 
-    var brightness = try Brightness.init(io, gpa, "amdgpu_bl0", .fromMilliseconds(25));
+    var brightness = try Brightness.init(io, gpa, "amdgpu_bl0", .fromSeconds(10));
     defer brightness.deinit(io);
 
-    var audio = try Pipewire.init(io, gpa, .fromMilliseconds(25));
+    var audio = try Pipewire.init(io, gpa);
     defer audio.deinit(io);
 
     var clock = try Clock.init(io, init.gpa, .fromSeconds(1));
     defer clock.deinit(io);
 
-    var output_buffer: [512]u8 = undefined;
+    var output_buffer: [4096]u8 = undefined;
     var event_buffer: [512]u8 = undefined;
     var bar = Bar.init(io, &output_buffer, &event_buffer);
 
-    while (true) {
-        bar.begin();
+    while (try bar.poll()) {
         defer bar.end();
 
         if (bar.get(&cpu)) |c| {

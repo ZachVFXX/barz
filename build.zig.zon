@@ -1,6 +1,6 @@
 .{
     .name = .barz,
-    .version = "0.4.1",
+    .version = "0.5.1",
     .dependencies = .{
         .pipewire = .{
             .url = "git+https://github.com/allyourcodebase/pipewire.git#a91b2b6a1f96cec8c6caad0f8948717d90d4834e",

@@ -1,3 +1,4 @@
+const Uevents = @import("../helper/uevent.zig").Uevents;
 const std = @import("std");
 const utils = @import("../utils.zig");
 const Self = @This();
@@ -5,6 +6,7 @@ const Self = @This();
 pub const Status = enum { charging, discharging, full, unknown };
 pub const Data = struct { percent: u8, status: Status };
 
+events: Uevents(.power_supply),
 interval: std.Io.Duration,
 cap: std.Io.File,
 status: std.Io.File,
@@ -12,10 +14,16 @@ status: std.Io.File,
 pub fn init(io: std.Io, _: std.mem.Allocator, interval: std.Io.Duration) !Self {
     const cap = try utils.openRo(io, "/sys/class/power_supply/BAT0/capacity");
     errdefer cap.close(io);
-    return .{ .cap = cap, .status = try utils.openRo(io, "/sys/class/power_supply/BAT0/status"), .interval = interval };
+    return .{
+        .cap = cap,
+        .status = try utils.openRo(io, "/sys/class/power_supply/BAT0/status"),
+        .events = .init(),
+        .interval = interval,
+    };
 }
 
 pub fn deinit(self: *Self, io: std.Io) void {
+    self.events.deinit();
     self.cap.close(io);
     self.status.close(io);
 }

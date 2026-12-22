@@ -40,7 +40,7 @@ pub fn read(self: *Self, io: std.Io) !Data {
     used_kib = total_kib -| available_kib;
 
     d.available = units.from(available_kib, .kib);
-    d.total = units.from(available_kib, .kib);
+    d.total = units.from(total_kib, .kib);
     d.used = units.from(used_kib, .kib);
     d.percent = @as(f64, @floatFromInt(used_kib)) / @as(f64, @floatFromInt(total_kib)) * 100.0;
     return d;
