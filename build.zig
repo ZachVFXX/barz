@@ -1,7 +1,7 @@
 const std = @import("std");
 
-pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
+pub fn build(b: *std.Build) !void {
+    const target = b.standardTargetOptions(.{ .default_target = .{ .abi = .musl } });
     const optimize = b.standardOptimizeOption(.{});
 
     const pipewire = b.dependency("pipewire", .{
@@ -19,6 +19,7 @@ pub fn build(b: *std.Build) void {
             .strip = true,
             .imports = &.{
                 .{ .name = "pipewire", .module = pipewire.module("pipewire") },
+                .{ .name = "icon", .module = try iconModule(b) },
             },
         }),
     });
