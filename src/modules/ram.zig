@@ -1,53 +1,64 @@
 const std = @import("std");
-const utils = @import("../utils.zig");
-const units = @import("../units.zig");
+const units = @import("barz").units;
+const Io = std.Io;
 const Self = @This();
 
 pub const Data = struct {
-    total: units.Size = .{},
-    available: units.Size = .{},
-    used: units.Size = .{},
-    percent: f64 = 0,
+    total: units.Size,
+    available: units.Size,
+    used: units.Size,
+    percent: f64,
 };
-gpa: std.mem.Allocator,
-interval: std.Io.Duration,
-file: std.Io.File,
-buf: []u8,
 
-pub fn init(io: std.Io, gpa: std.mem.Allocator, interval: std.Io.Duration) !Self {
-    const file = try utils.openRo(io, "/proc/meminfo");
-    errdefer file.close(io);
-    return .{ .file = file, .interval = interval, .buf = try gpa.alloc(u8, 128), .gpa = gpa };
+interval: Io.Duration,
+file: Io.File,
+
+pub fn init(io: Io, interval: Io.Duration) !Self {
+    return .{
+        .file = try Io.Dir.cwd().openFile(io, "/proc/meminfo", .{}),
+        .interval = interval,
+    };
 }
 
-pub fn deinit(self: *Self, io: std.Io) void {
+pub fn deinit(self: *Self, io: Io) void {
     self.file.close(io);
-    self.gpa.free(self.buf);
 }
 
-pub fn read(self: *Self, io: std.Io) !Data {
-    var d: Data = .{};
-    var lines = std.mem.splitScalar(u8, try utils.readAt0(io, self.file, self.buf), '\n');
+pub fn read(self: *Self, io: Io) !Data {
+    var buf: [512]u8 = undefined;
 
-    var total_kib: u64 = 0;
-    var available_kib: u64 = 0;
-    var used_kib: u64 = 0;
+    const n = try self.file.readPositional(io, &.{&buf}, 0);
+    var lines = std.mem.splitScalar(u8, buf[0..n], '\n');
 
-    while (lines.next()) |l| {
-        if (std.mem.startsWith(u8, l, "MemTotal:")) total_kib = kb(l);
-        if (std.mem.startsWith(u8, l, "MemAvailable:")) available_kib = kb(l);
+    var total: ?u64 = null;
+    var available: ?u64 = null;
+
+    while (lines.next()) |line| {
+        if (std.mem.startsWith(u8, line, "MemTotal:")) total = try kb(line);
+        if (std.mem.startsWith(u8, line, "MemAvailable:")) available = try kb(line);
+        if (total != null and available != null) break;
     }
-    used_kib = total_kib -| available_kib;
 
-    d.available = units.from(available_kib, .kib);
-    d.total = units.from(total_kib, .kib);
-    d.used = units.from(used_kib, .kib);
-    d.percent = @as(f64, @floatFromInt(used_kib)) / @as(f64, @floatFromInt(total_kib)) * 100.0;
-    return d;
+    const total_kib = total orelse return error.InvalidMemInfo;
+    const available_kib = available orelse return error.InvalidMemInfo;
+
+    if (total_kib == 0) return error.InvalidMemInfo;
+
+    const used_kib = total_kib -| available_kib;
+
+    return .{
+        .total = units.from(total_kib, .kib),
+        .available = units.from(available_kib, .kib),
+        .used = units.from(used_kib, .kib),
+        .percent = @as(f64, @floatFromInt(used_kib)) / @as(f64, @floatFromInt(total_kib)) * 100.0,
+    };
 }
 
-fn kb(line: []const u8) u64 {
+fn kb(line: []const u8) !u64 {
     var it = std.mem.tokenizeAny(u8, line, " \t:");
     _ = it.next();
-    return std.fmt.parseInt(u64, it.next() orelse "0", 10) catch 0;
+
+    const value = it.next() orelse return error.InvalidMemInfo;
+
+    return std.fmt.parseInt(u64, value, 10);
 }

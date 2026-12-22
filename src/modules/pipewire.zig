@@ -1,4 +1,6 @@
-const Signal = @import("../helper/signal.zig");
+const barz = @import("barz");
+const Signal = barz.Signal;
+
 const std = @import("std");
 const builtin = @import("builtin");
 const pw = @import("pipewire").c;

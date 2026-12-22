@@ -1,6 +1,7 @@
-const Uevents = @import("../helper/uevent.zig").Uevents;
+const barz = @import("barz");
+const Uevents = barz.Uevents;
+
 const std = @import("std");
-const utils = @import("../utils.zig");
 const Self = @This();
 
 pub const Status = enum { charging, discharging, full, unknown };
@@ -11,12 +12,12 @@ interval: std.Io.Duration,
 cap: std.Io.File,
 status: std.Io.File,
 
-pub fn init(io: std.Io, _: std.mem.Allocator, interval: std.Io.Duration) !Self {
-    const cap = try utils.openRo(io, "/sys/class/power_supply/BAT0/capacity");
+pub fn init(io: std.Io, interval: std.Io.Duration) !Self {
+    const cap = try std.Io.Dir.cwd().openFile(io, "/sys/class/power_supply/BAT0/capacity", .{});
     errdefer cap.close(io);
     return .{
         .cap = cap,
-        .status = try utils.openRo(io, "/sys/class/power_supply/BAT0/status"),
+        .status = try std.Io.Dir.cwd().openFile(io, "/sys/class/power_supply/BAT0/status", .{}),
         .events = .init(),
         .interval = interval,
     };
@@ -28,18 +29,24 @@ pub fn deinit(self: *Self, io: std.Io) void {
     self.status.close(io);
 }
 
+const statuses = std.StaticStringMap(Status).initComptime(.{
+    .{ "Charging", .charging },
+    .{ "Discharging", .discharging },
+    .{ "Full", .full },
+});
+
 pub fn read(self: *Self, io: std.Io) !Data {
     var cap_buf: [8]u8 = undefined;
     var st_buf: [16]u8 = undefined;
 
-    const pct = std.fmt.parseInt(u8, utils.trimmed(try utils.readAt0(io, self.cap, &cap_buf)), 10) catch 0;
-    const st = utils.trimmed(try utils.readAt0(io, self.status, &st_buf));
+    const cap_len = try self.cap.readPositional(io, &.{&cap_buf}, 0);
+    const st_len = try self.status.readPositional(io, &.{&st_buf}, 0);
+
+    const cap = std.mem.trim(u8, cap_buf[0..cap_len], " \n");
+    const st = std.mem.trim(u8, st_buf[0..st_len], " \n");
 
     return .{
-        .percent = pct,
-        .status = if (std.mem.eql(u8, st, "Charging")) .charging //
-        else if (std.mem.eql(u8, st, "Discharging")) .discharging //
-        else if (std.mem.eql(u8, st, "Full")) .full //
-        else .unknown,
+        .percent = try std.fmt.parseInt(u8, cap, 10),
+        .status = statuses.get(st) orelse .unknown,
     };
 }

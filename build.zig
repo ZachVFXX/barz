@@ -4,22 +4,50 @@ pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    const pipewire = b.dependency("pipewire", .{
-        .optimize = optimize,
+    const with_modules = b.option(bool, "modules", "Expose the built-in modules") orelse b.isRoot();
+    const with_icons = b.option(bool, "icons", "Expose Nerd Font icons") orelse b.isRoot();
+
+    const barz = b.addModule("barz", .{
+        .root_source_file = b.path("src/root.zig"),
         .target = target,
+        .optimize = optimize,
     });
+
+    const modules = if (with_modules) blk: {
+        const pipewire = try b.dependencyLazy("pipewire", .{
+            .target = target,
+            .optimize = optimize,
+        });
+        const mod = b.addModule("modules", .{
+            .root_source_file = b.path("modules/root.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        mod.addImport("barz", barz);
+        mod.addImport("pipewire", pipewire.module("pipewire"));
+        break :blk mod;
+    } else null;
+
+    const icon = if (with_icons)
+        try iconModule(b, try b.dependencyLazy("glyphs", .{}))
+    else
+        null;
+
+    // The bundled configuration imports both optional modules
+    if (!b.isRoot() or !with_modules or !with_icons) return;
 
     const exe = b.addExecutable(.{
         .name = "barz",
         .linkage = .static,
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
+            .root_source_file = b.path("default/main.zig"),
             .target = target,
             .optimize = optimize,
             .strip = true,
             .imports = &.{
-                .{ .name = "pipewire", .module = pipewire.module("pipewire") },
-                .{ .name = "icon", .module = try iconModule(b) },
+                .{ .name = "barz", .module = barz },
+                .{ .name = "modules", .module = modules.? },
+                .{ .name = "icon", .module = icon.? },
             },
         }),
     });
@@ -28,14 +56,11 @@ pub fn build(b: *std.Build) !void {
 
     const run_step = b.step("run", "Run the bar in your terminal");
     const run_cmd = b.addRunArtifact(exe);
-
     run_step.dependOn(&run_cmd.step);
-    run_cmd.step.dependOn(b.getInstallStep());
     run_cmd.addPassthruArgs();
 }
 
-fn iconModule(b: *std.Build) !*std.Build.Module {
-    const dep = b.dependency("glyphs", .{});
+fn iconModule(b: *std.Build, dep: *std.Build.Dependency) !*std.Build.Module {
     const dir = dep.builder.root.root_dir.handle;
     const alloc = b.allocator;
 
@@ -59,7 +84,7 @@ fn iconModule(b: *std.Build) !*std.Build.Module {
         const name = try std.mem.replaceOwned(u8, alloc, key[3..], "-", "_");
         try out.print("pub const {s}: []const u8 = \"\\u{{{x}}}\";\n", .{ name, code });
 
-        // Several icon names can share one enum value
+        // Several icon names can share one enum value.
         const entry = try names.getOrPut(code);
         if (entry.found_existing) {
             try aliases.writer.print("    pub const {s}: Icon = .{s};\n", .{ name, entry.value_ptr.* });
@@ -76,5 +101,5 @@ fn iconModule(b: *std.Build) !*std.Build.Module {
     try out.writeAll("\n    pub fn codepoint(self: Icon) u21 {\n        return @backingInt(self);\n    }\n};\n");
 
     const file = b.addWriteFiles().add("icon.zig", source.written());
-    return b.createModule(.{ .root_source_file = file });
+    return b.addModule("icon", .{ .root_source_file = file });
 }

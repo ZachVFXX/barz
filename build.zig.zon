@@ -3,10 +3,12 @@
     .version = "0.5.1",
     .dependencies = .{
         .pipewire = .{
+            .lazy = true,
             .url = "git+https://github.com/allyourcodebase/pipewire.git#a91b2b6a1f96cec8c6caad0f8948717d90d4834e",
             .hash = "pipewire-3.0.2+1.6.3-tKslQ1ePAQDQUuCy8m7QJBrY4lwVGjew_Nj_YbxKw_kR",
         },
         .glyphs = .{
+            .lazy = true,
             .url = "https://registry.npmjs.org/@m234/nerd-fonts/-/nerd-fonts-0.5.2.tgz",
             .hash = "N-V-__8AALYnBgDCnAcvwTXdREc4G18wdONkO-wqRxa-GjRS",
         },
@@ -17,8 +19,9 @@
         "build.zig",
         "build.zig.zon",
         "src",
-        // For example...
-        //"LICENSE",
-        //"README.md",
+        "modules/",
+        "default/",
+        "LICENSE",
+        "README.md",
     },
 }

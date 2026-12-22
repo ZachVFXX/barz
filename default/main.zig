@@ -1,14 +1,8 @@
 const std = @import("std");
-const Bar = @import("bar.zig");
-const Clock = @import("modules/clock.zig");
-const Battery = @import("modules/battery.zig");
-const Cpu = @import("modules/cpu.zig");
-const Ram = @import("modules/ram.zig");
-const Brightness = @import("modules/brightness.zig");
-const Pipewire = @import("modules/pipewire.zig");
-const icon = @import("icon");
 const builtin = @import("builtin");
-const units = @import("units.zig");
+const barz = @import("barz");
+const modules = @import("modules");
+const icon = @import("icon");
 
 pub const std_options: std.Options = .{
     .log_scope_levels = &.{
@@ -44,8 +38,6 @@ const battery_charging_icons = [_][]const u8{
     icon.md_battery_charging_100,
 };
 
-const cpu_icon = if (builtin.target.ptrBitWidth() == 64) icon.md_cpu_64_bit else icon.md_cpu_32_bit;
-
 const clock_icons = [_][]const u8{
     icon.md_clock_time_twelve,
     icon.md_clock_time_one,
@@ -65,38 +57,38 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
 
-    var cpu = try Cpu.init(io, gpa, .fromSeconds(1));
+    var cpu = try modules.cpu.init(io, .fromSeconds(1));
     defer cpu.deinit(io);
 
-    var ram = try Ram.init(io, gpa, .fromSeconds(1));
+    var ram = try modules.ram.init(io, .fromSeconds(1));
     defer ram.deinit(io);
 
-    var battery = try Battery.init(io, gpa, .fromSeconds(30));
+    var battery = try modules.battery.init(io, .fromSeconds(30));
     defer battery.deinit(io);
 
-    var brightness = try Brightness.init(io, gpa, "amdgpu_bl0", .fromSeconds(10));
+    var brightness = try modules.brightness.init(io, gpa, "amdgpu_bl0", .fromSeconds(10));
     defer brightness.deinit(io);
 
-    var audio = try Pipewire.init(io, gpa);
+    var audio = try modules.pipewire.init(io, gpa);
     defer audio.deinit(io);
 
-    var clock = try Clock.init(io, init.gpa, .fromSeconds(1));
+    var clock = try modules.clock.init(io, gpa, .fromSeconds(1));
     defer clock.deinit(io);
 
     var output_buffer: [4096]u8 = undefined;
     var event_buffer: [512]u8 = undefined;
-    var bar = Bar.init(io, &output_buffer, &event_buffer);
+    var bar = barz.Bar.init(io, &output_buffer, &event_buffer);
 
     while (try bar.poll()) {
         defer bar.end();
 
         if (bar.get(&cpu)) |c| {
-            bar.item(.{ .id = "cpu", .urgent = if (c.percent < 90) false else true }, "CPU {d:1.0}%", .{c.percent});
+            bar.item(.{ .id = "cpu", .urgent = c.percent >= 90 }, "CPU {d:1.0}%", .{c.percent});
         }
 
         if (bar.get(&ram)) |r| {
             const result = r.used.humanize(.iec);
-            bar.item(.{ .id = "ram", .urgent = if (r.percent < 90) false else true }, "RAM {d:.1} {s}", .{ result.value, result.unit.name() });
+            bar.item(.{ .id = "ram", .urgent = r.percent >= 90 }, "RAM {d:.1} {s}", .{ result.value, result.unit.name() });
         }
 
         if (bar.get(&audio)) |d| {
@@ -121,7 +113,7 @@ pub fn main(init: std.process.Init) !void {
         if (bar.get(&battery)) |b| {
             const idx = @min(b.percent / 10, battery_icons.len - 1);
             const battery_icon = if (b.status == .charging) battery_charging_icons[idx] else battery_icons[idx];
-            bar.item(.{ .id = "battery", .urgent = if (b.status == .discharging and b.percent <= 20) true else false }, "{s} {d}%", .{ battery_icon, b.percent });
+            bar.item(.{ .id = "battery", .urgent = b.status == .discharging and b.percent <= 20 }, "{s} {d}%", .{ battery_icon, b.percent });
         }
 
         if (bar.get(&clock)) |t| {
@@ -150,11 +142,11 @@ pub fn main(init: std.process.Init) !void {
         while (bar.event("brightness")) |b| {
             switch (b) {
                 .scroll_up => {
-                    try brightness.adjust(init.io, 5);
+                    try brightness.adjust(io, 5);
                     bar.refresh(&brightness);
                 },
                 .scroll_down => {
-                    try brightness.adjust(init.io, -5);
+                    try brightness.adjust(io, -5);
                     bar.refresh(&brightness);
                 },
                 else => continue,

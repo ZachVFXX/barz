@@ -1,46 +1,57 @@
 const std = @import("std");
-const utils = @import("../utils.zig");
-
+const Io = std.Io;
 const Self = @This();
 
 pub const Data = struct {
     year: u16,
-    month: u8, // 1-12
-    day: u8, // 1-31
+    month: u8,
+    day: u8,
     hour: u8,
     minute: u8,
     second: u8,
-    utc_offset: i32, // seconds
+    utc_offset: i32,
 };
-interval: std.Io.Duration,
+
+interval: Io.Duration,
 tz: std.tz.Tz,
 
-pub fn init(io: std.Io, gpa: std.mem.Allocator, interval: std.Io.Duration) !Self {
-    const f = try utils.openRo(io, "/etc/localtime");
-    defer f.close(io);
-    const buf: []u8 = try gpa.alloc(u8, 16 * 1024);
+pub fn init(io: Io, gpa: std.mem.Allocator, interval: Io.Duration) !Self {
+    const buf = try Io.Dir.cwd().readFileAlloc(
+        io,
+        "/etc/localtime",
+        gpa,
+        .limited(1024 * 1024),
+    );
     defer gpa.free(buf);
-    var r = std.Io.Reader.fixed(try utils.readAt0(io, f, buf));
-    return .{ .tz = try std.tz.Tz.parse(gpa, &r), .interval = interval };
+
+    var reader = Io.Reader.fixed(buf);
+
+    return .{
+        .tz = try std.tz.Tz.parse(gpa, &reader),
+        .interval = interval,
+    };
 }
 
-pub fn deinit(self: *Self, _: std.Io) void {
+pub fn deinit(self: *Self, _: Io) void {
     self.tz.deinit();
 }
 
-pub fn read(self: *Self, io: std.Io) !Data {
-    const utc: i64 = @intCast(@divFloor(std.Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s));
+pub fn read(self: *Self, io: Io) !Data {
+    const utc: i64 = @intCast(@divFloor(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s));
 
     var off: i32 = if (self.tz.timetypes.len > 0) self.tz.timetypes[0].offset else 0;
+
     for (self.tz.transitions) |tr| {
         if (tr.ts > utc) break;
         off = tr.timetype.offset;
     }
 
     const es = std.time.epoch.EpochSeconds{ .secs = @intCast(utc + off) };
+
     const yd = es.getEpochDay().calculateYearDay();
     const md = yd.calculateMonthDay();
     const ds = es.getDaySeconds();
+
     return .{
         .year = yd.year,
         .month = md.month.numeric(),
