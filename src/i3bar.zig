@@ -10,6 +10,21 @@ pub const Button = enum(u8) {
     _,
 };
 
+pub const MinWidth = union(enum) {
+    /// String width
+    text: []const u8,
+    /// Pixel width
+    width: i32,
+
+    pub fn jsonStringify(self: MinWidth, jw: anytype) !void {
+        switch (self) {
+            inline else => |v| try jw.write(v),
+        }
+    }
+};
+
+pub const Align = enum { left, center, right };
+
 pub const Block = struct {
     /// Every block should have a unique name (string) entry so that it can be easily identified in scripts which process the output. i3bar completely ignores the name and instance fields...
     name: ?[]const u8 = null,
@@ -34,7 +49,7 @@ pub const Block = struct {
     /// Defines the width (in pixels) of the left border of this block. Defaults to 1.
     border_left: ?i32 = null,
     /// The minimum width of the block. A string means "the width of this text", which is font independent.
-    min_width: ?[]const u8 = null,
+    min_width: ?MinWidth = null,
     /// Align text on the center, right or left (default) of the block, when the minimum width of the latter, specified by the min_width key, is not reached.
     @"align": ?[]const u8 = null,
     /// A boolean which specifies whether the current value is urgent.
@@ -47,7 +62,6 @@ pub const Block = struct {
     markup: ?[]const u8 = null,
 };
 
-/// A click event sent by the bar on stdin.
 pub const Event = struct {
     name: []const u8 = "",
     button: Button = .left,
@@ -55,7 +69,6 @@ pub const Event = struct {
 
 pub const max_events = 8;
 
-/// Fixed-capacity queue of click events.
 pub const Events = struct {
     items: [max_events]Event = undefined,
     len: usize = 0,

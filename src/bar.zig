@@ -15,6 +15,11 @@ pub const Border = struct {
     left: ?i32 = null,
 };
 
+pub const Separator = struct {
+    visible: ?bool = null,
+    width: ?i32 = null,
+};
+
 pub const Align = enum {
     center,
     right,
@@ -28,6 +33,8 @@ pub const Style = struct {
     urgent: bool = false,
     border: ?Border = null,
     @"align": ?Align = null,
+    separator: ?Separator = null,
+    min_width: ?i3bar.MinWidth = null,
 };
 
 const SchedulingState = struct {
@@ -106,18 +113,25 @@ pub fn item(self: *Bar, style: Style, comptime fmt: []const u8, args: anytype) v
 
     var w = Io.Writer.fixed(self.output_buffer[self.len .. self.output_buffer.len - 3]);
     if (self.blocks > 0) w.writeAll(",") catch return;
+
+    const border: Border = style.border orelse .{};
+    const sep: Separator = style.separator orelse .{};
+
     std.json.Stringify.value(i3bar.Block{
         .name = style.id,
         .full_text = tw.buffered(),
         .color = style.text_color,
         .background = style.background_color,
         .urgent = if (style.urgent) true else null,
-        .border = if (style.border) |border| border.color else null,
-        .border_bottom = if (style.border) |border| border.bottom else null,
-        .border_left = if (style.border) |border| border.left else null,
-        .border_right = if (style.border) |border| border.right else null,
-        .border_top = if (style.border) |border| border.top else null,
+        .border = border.color,
+        .border_top = border.top,
+        .border_right = border.right,
+        .border_bottom = border.bottom,
+        .border_left = border.left,
         .@"align" = if (style.@"align") |al| @tagName(al) else null,
+        .separator = sep.visible,
+        .separator_block_width = sep.width,
+        .min_width = style.min_width,
     }, .{ .emit_null_optional_fields = false }, &w) catch return;
 
     self.len += w.buffered().len;
