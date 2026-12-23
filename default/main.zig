@@ -2,7 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const barz = @import("barz");
 const modules = @import("modules");
-const icon = @import("icon");
+const icon = @import("icons");
 
 pub const std_options: std.Options = .{
     .log_scope_levels = &.{

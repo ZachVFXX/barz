@@ -19,7 +19,7 @@ pub fn build(b: *std.Build) !void {
             .optimize = optimize,
         });
         const mod = b.addModule("modules", .{
-            .root_source_file = b.path("modules/root.zig"),
+            .root_source_file = b.path("src/modules/root.zig"),
             .target = target,
             .optimize = optimize,
         });
@@ -47,7 +47,7 @@ pub fn build(b: *std.Build) !void {
             .imports = &.{
                 .{ .name = "barz", .module = barz },
                 .{ .name = "modules", .module = modules.? },
-                .{ .name = "icon", .module = icon.? },
+                .{ .name = "icons", .module = icon.? },
             },
         }),
     });
@@ -100,6 +100,6 @@ fn iconModule(b: *std.Build, dep: *std.Build.Dependency) !*std.Build.Module {
     try out.writeAll(aliases.written());
     try out.writeAll("\n    pub fn codepoint(self: Icon) u21 {\n        return @backingInt(self);\n    }\n};\n");
 
-    const file = b.addWriteFiles().add("icon.zig", source.written());
-    return b.addModule("icon", .{ .root_source_file = file });
+    const file = b.addWriteFiles().add("icons.zig", source.written());
+    return b.addModule("icons", .{ .root_source_file = file });
 }
